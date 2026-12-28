@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV Clock Overlay</string>
+    <string name="adb_permission_hint">ADB fallback: adb shell appops set com.mainmeister.tvclock SYSTEM_ALERT_WINDOW allow</string>
+</resources>
