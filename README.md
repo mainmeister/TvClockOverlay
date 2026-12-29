@@ -1,6 +1,6 @@
 # TV Clock Overlay
 
-A lightweight native Android TV / Google TV application that displays a 12-hour `HH:MM` clock (with leading zero and a transparent background) on top of all other apps, paired with a D-pad friendly settings UI and a built-in LAN Web UI & HTTP API for remote toggling.
+A lightweight native Android TV / Google TV application that displays a 12-hour `HH:MM` clock (with leading zero and a transparent background) on top of all other apps, paired with a D-pad friendly settings UI and a built-in LAN Web UI & HTTP API for remote control and configuration.
 
 ---
 
@@ -36,7 +36,7 @@ A lightweight native Android TV / Google TV application that displays a 12-hour 
 - **Composable Position Selectors**: Choose any combination of `Top`, `Bottom`, `Left`, `Right`, and `Center` (default: `Center`).
 - **Appearance Customization**: Adjust font size (`16–96 sp`), opacity (`15–100%`), edge margin (`0–96 dp`), text color (`White`, `Silver`, `Amber`, `Cyan`, `Mint`, `Coral`), and drop shadow.
 - **Auto-Start on Boot**: Automatically restores the overlay and/or remote control server when the television boots.
-- **Remote Web UI & HTTP API**: Toggle the clock on or off from any computer or phone on your local network without leaving what you are watching.
+- **Remote Web UI & HTTP API**: Toggle the clock and configure all native settings (position, font size, opacity, margin, text color, drop shadow, auto-start on boot, and remote API) from any computer or phone on your local network without leaving what you are watching.
 
 ---
 
@@ -92,7 +92,7 @@ Use your TV remote's D-pad to navigate the settings screen:
 
 ### 1.4 Remote Control via Web Browser (Desktop & Phone)
 
-When **Remote API** is `ON`, the app serves a mobile- and desktop-friendly dark-mode control page on port `8766`:
+When **Remote API** is `ON`, the app serves a mobile- and desktop-friendly dark-mode control panel on port `8766`:
 
 - **On Ethernet** (if `/etc/hosts` maps `television` to `192.168.2.11`):
   - Desktop browser: `http://television:8766`
@@ -100,26 +100,44 @@ When **Remote API** is `ON`, the app serves a mobile- and desktop-friendly dark-
 - **On Wi-Fi / Other IP**:
   - Open `http://<GOOGLE_TV_IP>:8766` (the exact IP is shown on the TV settings screen under **Remote Web / API Control**).
 
-The web page displays the current **ON / OFF** status, the active screen position, and large **Toggle Clock**, **Turn ON**, and **Turn OFF** buttons.
+The web page provides full parity with the native TV settings screen:
+- **Overlay Status & Power**: Live `ON / OFF` badge, resolved position, permission warning banner (when needed), and **Toggle Clock**, **Turn ON**, and **Turn OFF** buttons.
+- **Clock Position**: Composable `Top`, `Bottom`, `Left`, `Right`, and `Center` chips with live resolved position readout.
+- **Appearance**:
+  - **Font Size** (`16–96 sp`), **Opacity** (`15–100%`), and **Edge Margin** (`0–96 dp`) with `-`/`+` step buttons and smooth range sliders.
+  - **Text Color** preset chips (`White`, `Silver`, `Amber`, `Cyan`, `Mint`, `Coral`) plus a custom color picker.
+  - **Drop Shadow** toggle (`ON` / `OFF`).
+- **System & Startup**:
+  - **Auto-Start on TV Boot** toggle (`ON` / `OFF`).
+  - **Remote API** toggle (includes a confirmation prompt warning that disabling it disconnects the web UI until re-enabled on the TV).
 
 ---
 
 ### 1.5 Remote Control via Linux Command Line (`curl`)
 
-You can toggle or query the clock from any Linux terminal or script without opening the TV settings page:
+You can toggle, query, or configure any clock setting from any Linux terminal or script without opening the TV settings page:
 
 ```bash
 # Toggle the clock on/off
 curl http://television:8766/toggle
 
-# Turn the clock on
+# Turn the clock on or off
 curl http://television:8766/on
-
-# Turn the clock off
 curl http://television:8766/off
 
-# Query current status (returns JSON)
+# Query current status & full configuration (returns JSON)
 curl http://television:8766/status
+
+# Update configuration via POST JSON
+curl -X POST http://television:8766/config \
+  -H 'Content-Type: application/json' \
+  -d '{"position":"Top-Right","fontSizeSp":44,"opacityPercent":90,"textColor":"Amber","dropShadow":true}'
+
+# Update configuration via GET query parameters
+curl "http://television:8766/config?position=Bottom-Left&marginDp=32&textColor=%234FC3F7"
+
+# Toggle a single position anchor (matches TV D-pad chip behavior)
+curl -X POST http://television:8766/config -d '{"togglePosition":"top"}'
 ```
 
 *(Replace `television` with `<GOOGLE_TV_IP>`, e.g., `192.168.2.11` on Ethernet or `192.168.2.29` on Wi-Fi, if the hostname is not in `/etc/hosts`.)*
@@ -239,7 +257,7 @@ The application has five Kotlin classes with strict separation of concerns:
   - If **both** `overlayEnabled` and `apiEnabled` are `false`, the service calls `stopSelf()` and returns `START_NOT_STICKY`. Otherwise, it updates the persistent foreground notification (`NotificationManager.notify(NOTIF_ID, buildNotification())`) and returns `START_STICKY`.
   - This design allows the HTTP API to stay alive when the clock overlay itself is toggled **OFF**, so the user can turn the clock back **ON** remotely.
 - **Live UI Synchronization**:
-  - When `ClockHttpServer` mutates `prefs.overlayEnabled`, `ClockOverlayService` broadcasts `ClockOverlayService.ACTION_STATE_CHANGED` scoped to `packageName`.
+  - When `ClockHttpServer` mutates overlay visibility or configuration settings, `ClockOverlayService` broadcasts `ClockOverlayService.ACTION_STATE_CHANGED` scoped to `packageName`.
   - `MainActivity` registers a `BroadcastReceiver` (`ContextCompat.RECEIVER_NOT_EXPORTED`) in `onStart()`/`onStop()` to immediately call `refreshUi()`.
 
 ---
@@ -284,18 +302,51 @@ Implemented in `app/src/main/java/com/mainmeister/tvclock/ClockHttpServer.kt`:
 | `GET`, `POST` | `/toggle` | `200 OK` | `application/json; charset=utf-8` | Flips `overlayEnabled`; returns `403` if turning ON without permission |
 | `GET`, `POST` | `/on` | `200 OK` | `application/json; charset=utf-8` | Sets `overlayEnabled = true`; returns `403` if without permission |
 | `GET`, `POST` | `/off` | `200 OK` | `application/json; charset=utf-8` | Sets `overlayEnabled = false` and removes overlay |
+| `GET`, `POST` | `/config` | `200 OK` | `application/json; charset=utf-8` | Applies partial config via query params and/or JSON body; returns updated `StatusSnapshot` |
 | `OPTIONS` | `*` | `204 No Content` | `text/plain; charset=utf-8` | CORS preflight |
 | `GET`, `POST` | *(other)* | `404 Not Found` | `application/json; charset=utf-8` | `{"error":"Not found"}` |
 | *(other)* | `*` | `405 Method Not Allowed` | `application/json; charset=utf-8` | `{"error":"Method not allowed"}` |
+
+#### `/config` Parameters
+
+All fields are optional; omitted fields are left unchanged. Both `GET /config?key=value` and `POST /config` (JSON body) are supported.
+
+| Parameter | Type | Accepted Values / Notes |
+| --- | --- | --- |
+| `overlayEnabled` (alias `visible`) | `Boolean` | `true`/`false` (`1`/`0`, `on`/`off`). Returns `403` if `true` without overlay permission. |
+| `autoStartOnBoot` | `Boolean` | `true`/`false` |
+| `apiEnabled` | `Boolean` | `true`/`false` (setting `false` flushes the `200 OK` response, then stops the HTTP server after ~250 ms) |
+| `togglePosition` | `String` | `top`, `bottom`, `left`, `right`, `center` (mirrors native chip toggle logic) |
+| `position` | `String` | `Center`, `Top-Center`, `Bottom-Center`, `Center-Left`, `Center-Right`, `Top-Left`, `Top-Right`, `Bottom-Left`, `Bottom-Right` (or `top`, `bottom`, `left`, `right`) |
+| `posTop`, `posBottom`, `posLeft`, `posRight`, `posCenter` | `Boolean` | Direct anchor flags (normalized for mutual exclusivity) |
+| `fontSizeSp` | `Int` | Clamped to `16..96` |
+| `opacityPercent` | `Int` | Clamped to `15..100` |
+| `marginDp` | `Int` | Clamped to `0..96` |
+| `textColor` | `String` | Preset name (`White`, `Silver`, `Amber`, `Cyan`, `Mint`, `Coral`) or hex (`#RRGGBB` / `#AARRGGBB`) |
+| `dropShadow` | `Boolean` | `true`/`false` |
 
 #### JSON Schema (`StatusSnapshot`)
 
 ```json
 {
   "visible": true,
+  "overlayEnabled": true,
   "hasOverlayPermission": true,
+  "autoStartOnBoot": true,
+  "apiEnabled": true,
+  "apiPort": 8766,
   "position": "Top-Right",
-  "apiPort": 8766
+  "posTop": true,
+  "posBottom": false,
+  "posLeft": false,
+  "posRight": true,
+  "posCenter": false,
+  "fontSizeSp": 36,
+  "opacityPercent": 85,
+  "marginDp": 24,
+  "textColor": "#FFFFFF",
+  "textColorName": "White",
+  "dropShadow": true
 }
 ```
 

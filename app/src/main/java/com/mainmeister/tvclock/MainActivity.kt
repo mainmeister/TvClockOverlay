@@ -101,13 +101,14 @@ class MainActivity : AppCompatActivity() {
         tvMarginValue = findViewById(R.id.tvMarginValue)
         btnToggleShadow = findViewById(R.id.btnToggleShadow)
 
+        val presetsByName = ClockPrefs.COLOR_PRESETS.associate { it.name to it.argb }
         colorButtons = listOf(
-            findViewById<Button>(R.id.btnColorWhite) to 0xFFFFFFFF.toInt(),
-            findViewById<Button>(R.id.btnColorSilver) to 0xFFCFD8DC.toInt(),
-            findViewById<Button>(R.id.btnColorAmber) to 0xFFFFD54F.toInt(),
-            findViewById<Button>(R.id.btnColorCyan) to 0xFF4FC3F7.toInt(),
-            findViewById<Button>(R.id.btnColorMint) to 0xFF81C784.toInt(),
-            findViewById<Button>(R.id.btnColorCoral) to 0xFFFF8A65.toInt()
+            findViewById<Button>(R.id.btnColorWhite) to presetsByName.getValue("White"),
+            findViewById<Button>(R.id.btnColorSilver) to presetsByName.getValue("Silver"),
+            findViewById<Button>(R.id.btnColorAmber) to presetsByName.getValue("Amber"),
+            findViewById<Button>(R.id.btnColorCyan) to presetsByName.getValue("Cyan"),
+            findViewById<Button>(R.id.btnColorMint) to presetsByName.getValue("Mint"),
+            findViewById<Button>(R.id.btnColorCoral) to presetsByName.getValue("Coral")
         )
     }
 

@@ -71,7 +71,7 @@ class ClockOverlayService : Service() {
         super.onDestroy()
     }
 
-    private fun syncState(): Boolean {
+    private fun syncState(allowStopHttpServer: Boolean = true): Boolean {
         val canDraw = Settings.canDrawOverlays(this)
         if (prefs.overlayEnabled && canDraw) {
             ensureOverlayAdded()
@@ -85,11 +85,11 @@ class ClockOverlayService : Service() {
 
         if (prefs.apiEnabled) {
             startHttpServer()
-        } else {
+        } else if (allowStopHttpServer) {
             stopHttpServer()
         }
 
-        if (!prefs.overlayEnabled && !prefs.apiEnabled) {
+        if (!prefs.overlayEnabled && !prefs.apiEnabled && allowStopHttpServer) {
             stopSelf()
             return false
         }
@@ -105,7 +105,8 @@ class ClockOverlayService : Service() {
             port = ClockPrefs.API_PORT,
             getStatus = { runOnMainBlocking { currentStatus() } },
             setOverlayVisible = { visible -> runOnMainBlocking { setOverlayVisibleOnMain(visible) } },
-            toggleOverlayVisible = { runOnMainBlocking { setOverlayVisibleOnMain(!prefs.overlayEnabled) } }
+            toggleOverlayVisible = { runOnMainBlocking { setOverlayVisibleOnMain(!prefs.overlayEnabled) } },
+            applyConfig = { update -> runOnMainBlocking { applyConfigOnMain(update) } }
         )
         try {
             server.start()
@@ -124,10 +125,75 @@ class ClockOverlayService : Service() {
         val hasPerm = Settings.canDrawOverlays(this)
         return StatusSnapshot(
             visible = prefs.overlayEnabled && hasPerm,
+            overlayEnabled = prefs.overlayEnabled,
             hasOverlayPermission = hasPerm,
+            autoStartOnBoot = prefs.autoStartOnBoot,
+            apiEnabled = prefs.apiEnabled,
+            apiPort = ClockPrefs.API_PORT,
             position = prefs.positionLabel(),
-            apiPort = ClockPrefs.API_PORT
+            posTop = prefs.posTop,
+            posBottom = prefs.posBottom,
+            posLeft = prefs.posLeft,
+            posRight = prefs.posRight,
+            posCenter = prefs.posCenter,
+            fontSizeSp = prefs.fontSizeSp,
+            opacityPercent = prefs.opacityPercent,
+            marginDp = prefs.marginDp,
+            textColor = prefs.textColorHex(),
+            textColorName = prefs.textColorName(),
+            dropShadow = prefs.dropShadow
         )
+    }
+
+    private fun applyConfigOnMain(update: ConfigUpdate): ConfigApplyResult {
+        if (update.overlayEnabled == true && !Settings.canDrawOverlays(this)) {
+            return ConfigApplyResult.Forbidden("Overlay permission not granted")
+        }
+
+        if (update.position != null && !prefs.setPositionByName(update.position)) {
+            return ConfigApplyResult.BadRequest("Invalid position: ${update.position}")
+        }
+
+        if (update.togglePosition != null) {
+            prefs.togglePosition(update.togglePosition)
+        }
+
+        if (update.posTop != null ||
+            update.posBottom != null ||
+            update.posLeft != null ||
+            update.posRight != null ||
+            update.posCenter != null
+        ) {
+            prefs.setPositionFlags(
+                top = update.posTop ?: prefs.posTop,
+                bottom = update.posBottom ?: prefs.posBottom,
+                left = update.posLeft ?: prefs.posLeft,
+                right = update.posRight ?: prefs.posRight,
+                center = update.posCenter ?: prefs.posCenter
+            )
+        }
+
+        update.overlayEnabled?.let { prefs.overlayEnabled = it }
+        update.autoStartOnBoot?.let { prefs.autoStartOnBoot = it }
+        update.fontSizeSp?.let { prefs.fontSizeSp = it }
+        update.opacityPercent?.let { prefs.opacityPercent = it }
+        update.marginDp?.let { prefs.marginDp = it }
+        update.textColorArgb?.let { prefs.textColor = it }
+        update.dropShadow?.let { prefs.dropShadow = it }
+
+        val disablingApi = (update.apiEnabled == false && prefs.apiEnabled)
+        update.apiEnabled?.let { prefs.apiEnabled = it }
+
+        if (disablingApi) {
+            syncState(allowStopHttpServer = false)
+            sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName))
+            mainHandler.postDelayed({ syncState(allowStopHttpServer = true) }, 250L)
+        } else {
+            syncState(allowStopHttpServer = true)
+            sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName))
+        }
+
+        return ConfigApplyResult.Success(currentStatus())
     }
 
     private fun setOverlayVisibleOnMain(visible: Boolean): StatusSnapshot {
